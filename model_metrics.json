@@ -1,0 +1,29 @@
+[
+    {
+        "method": "Personalized",
+        "evaluated_users": 4617,
+        "precision": 0.012562269872211393,
+        "recall": 0.10524871850407913,
+        "f1_score": 0.02186218289207243,
+        "coverage": 0.9995668182802686,
+        "execution_time": 5.823630958999274
+    },
+    {
+        "method": "Popularity",
+        "evaluated_users": 4617,
+        "precision": 0.006216157678145983,
+        "recall": 0.05799426549913879,
+        "f1_score": 0.011120676843262175,
+        "coverage": 1.0,
+        "execution_time": 0.1272561659970961
+    },
+    {
+        "method": "Hybrid",
+        "evaluated_users": 4617,
+        "precision": 0.012605588044184535,
+        "recall": 0.1055736047938777,
+        "f1_score": 0.021937661525055937,
+        "coverage": 1.0,
+        "execution_time": 5.875663124999846
+    }
+]
