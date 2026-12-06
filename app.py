@@ -1,3 +1,8 @@
+import json
+import pandas as pd
+import altair as alt
+from pathlib import Path
+
 import streamlit as st
 from sqlalchemy import text
 from database import engine
@@ -169,10 +174,14 @@ def create_user_profile(username):
 def save_product_rating(user_id, product_id, rating):
 
     if not user_id.startswith("USER_"):
-        raise ValueError("Only demo profiles can rate products.")
+        raise ValueError(
+            "Only demo profiles can rate products."
+        )
 
     if rating not in [1, 2, 3, 4, 5]:
-        raise ValueError("Rating must be between 1 and 5.")
+        raise ValueError(
+            "Rating must be between 1 and 5."
+        )
 
     with engine.begin() as connection:
 
@@ -897,9 +906,361 @@ elif page == "Rate Products":
 # Model performance page
 elif page == "Model Performance":
 
-    st.title("Model Performance")
+    st.title("📊 Model Performance")
 
-    st.info("This feature is under development.")
+    st.write(
+        "Explore the performance of our hybrid "
+        "makeup recommendation system."
+    )
+
+    metrics_path = (
+        Path(__file__).resolve().parent
+        / "model_metrics.json"
+    )
+
+    try:
+
+        with metrics_path.open(
+            "r", encoding="utf-8"
+        ) as file:
+
+            metrics = pd.DataFrame(
+                json.load(file)
+            )
+
+        hybrid = metrics[
+            metrics["method"] == "Hybrid"
+        ].iloc[0]
+
+        st.header("Hybrid Model Results")
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Precision@10",
+            f"{hybrid['precision']:.2%}"
+        )
+
+        col2.metric(
+            "Recall@10",
+            f"{hybrid['recall']:.2%}"
+        )
+
+        col3.metric(
+            "F1-score@10",
+            f"{hybrid['f1_score']:.2%}"
+        )
+
+        col4.metric(
+            "User Coverage",
+            f"{hybrid['coverage']:.2%}"
+        )
+
+        st.caption(
+            f"Evaluated users: "
+            f"{int(hybrid['evaluated_users']):,} | "
+            "k = 100 | Top 10 recommendations"
+        )
+
+        st.divider()
+
+        st.header("Model Comparison")
+
+        chart_data = metrics.set_index("method")[
+            ["precision", "recall", "f1_score"]
+        ] * 100
+
+        chart_data.columns = [
+            "Precision",
+            "Recall",
+            "F1-score"
+        ]
+
+        st.bar_chart(
+            chart_data,
+            color=[
+                "#C47795",
+                "#A24C70",
+                "#DEB7C8"
+            ],
+            stack=False,
+            y_label="Performance (%)"
+        )
+
+        st.subheader("Detailed Results")
+
+        display_metrics = metrics.copy()
+
+        for column in [
+            "precision",
+            "recall",
+            "f1_score",
+            "coverage"
+        ]:
+
+            display_metrics[column] = (
+                display_metrics[column].map(
+                    lambda value: f"{value:.2%}"
+                )
+            )
+
+        display_metrics["execution_time"] = (
+            display_metrics["execution_time"].round(4)
+        )
+
+        display_metrics = display_metrics.rename(
+            columns={
+                "method": "Method",
+                "evaluated_users": "Evaluated Users",
+                "precision": "Precision@10",
+                "recall": "Recall@10",
+                "f1_score": "F1-score@10",
+                "coverage": "Coverage",
+                "execution_time": "Time (seconds)"
+            }
+        )
+
+        st.dataframe(
+            display_metrics,
+            hide_index=True
+        )
+
+        # Recommendation coverage chart
+        st.subheader("Recommendation Coverage")
+
+        coverage_data = metrics[
+            ["method", "coverage"]
+        ].copy()
+
+        coverage_data["coverage"] = (
+            coverage_data["coverage"] * 100
+        )
+
+        coverage_data["label"] = (
+            coverage_data["coverage"].map(
+                lambda value: f"{value:.2f}%"
+            )
+        )
+
+        coverage_base = alt.Chart(
+            coverage_data
+        ).encode(
+            x=alt.X(
+                "method:N",
+                title="Recommendation Method",
+                axis=alt.Axis(labelAngle=0)
+            ),
+            y=alt.Y(
+                "coverage:Q",
+                title="Coverage (%)",
+                scale=alt.Scale(
+                    domain=[0, 100],
+                    nice=False
+                ),
+                axis=alt.Axis(
+                    values=[0, 25, 50, 75, 100],
+                    labelExpr="datum.value + '%'"
+                )
+            )
+        )
+
+        coverage_bars = coverage_base.mark_bar(
+            color="#C47795",
+            cornerRadiusTopLeft=5,
+            cornerRadiusTopRight=5
+        ).encode(
+            tooltip=[
+                alt.Tooltip(
+                    "method:N",
+                    title="Method"
+                ),
+                alt.Tooltip(
+                    "label:N",
+                    title="Coverage"
+                )
+            ]
+        )
+
+        coverage_labels = coverage_base.mark_text(
+            dy=15,
+            color="#FFFFFF",
+            fontSize=13,
+            fontWeight="bold"
+        ).encode(
+            text="label:N"
+        )
+
+        coverage_chart = (
+            coverage_bars + coverage_labels
+        ).properties(
+            height=300
+        )
+
+        st.altair_chart(coverage_chart)
+
+        st.caption(
+            "Coverage measures the proportion of "
+            "evaluated users receiving recommendations."
+        )
+
+        st.divider()
+
+        # Memory comparison
+        st.header("Memory Efficiency")
+
+        st.caption(
+            "Recorded benchmark results from "
+            "the original dataset."
+        )
+
+        col1, col2, col3 = st.columns(3)
+
+        col1.metric(
+            "Dense Matrix",
+            "141.72 MB"
+        )
+
+        col2.metric(
+            "Sparse Matrix",
+            "0.3783 MB"
+        )
+
+        col3.metric(
+            "Memory Reduction",
+            "99.73%"
+        )
+
+        memory_data = pd.DataFrame({
+            "Matrix Type": [
+                "Dense Matrix",
+                "Sparse Matrix"
+            ],
+            "Memory (MB)": [
+                141.72,
+                0.3783
+            ],
+            "Label": [
+                "141.72 MB",
+                "0.3783 MB"
+            ]
+        })
+
+        memory_base = alt.Chart(
+            memory_data
+        ).encode(
+            x=alt.X(
+                "Memory (MB):Q",
+                title="Memory Usage (MB)",
+                scale=alt.Scale(
+                    domain=[0, 160],
+                    nice=False
+                ),
+                axis=alt.Axis(
+                    values=[0, 40, 80, 120, 160]
+                )
+            ),
+            y=alt.Y(
+                "Matrix Type:N",
+                title=None,
+                sort=[
+                    "Dense Matrix",
+                    "Sparse Matrix"
+                ]
+            )
+        )
+
+        memory_bars = memory_base.mark_bar(
+            color="#C47795",
+            cornerRadiusEnd=5,
+            size=45
+        ).encode(
+            tooltip=[
+                alt.Tooltip(
+                    "Matrix Type:N",
+                    title="Matrix"
+                ),
+                alt.Tooltip(
+                    "Label:N",
+                    title="Memory Usage"
+                )
+            ]
+        )
+
+        memory_labels = memory_base.mark_text(
+            align="left",
+            baseline="middle",
+            dx=8,
+            color="#753A53",
+            fontSize=13,
+            fontWeight="bold"
+        ).encode(
+            text="Label:N"
+        )
+
+        memory_chart = (
+            memory_bars + memory_labels
+        ).properties(
+            height=180
+        )
+
+        st.altair_chart(memory_chart)
+
+        st.caption(
+            "The dense matrix size is theoretical. "
+            "The sparse matrix size represents the "
+            "measured CSR storage arrays, not total "
+            "application memory usage."
+        )
+
+        st.divider()
+
+        st.header("Model Information")
+
+        st.markdown("""
+        - **Algorithm:** User-based kNN
+        - **Similarity:** Cosine Similarity
+        - **Neighbors:** 100
+        - **Score Adjustment:** Support-based Shrinkage
+        - **Data Structure:** CSR Sparse Matrix
+        - **Fallback:** Popularity-based recommendations
+        - **Database:** PostgreSQL
+        - **Relevant Ratings:** 4 and 5 stars
+        - **Training Ratings:** 34,010
+        - **Test Ratings:** 6,526
+        - **Original Dataset Sparsity:** 99.89%
+        """)
+
+        st.header("Evaluation Notes")
+
+        st.info(
+            "The hybrid model combines personalized "
+            "recommendations with popular products "
+            "to address the cold start problem."
+        )
+
+        st.warning(
+            "The dataset is highly sparse. "
+            "Coverage does not represent accuracy. "
+            "Model selection and comparison used "
+            "the same held-out data, so these results "
+            "are not an independent final test."
+        )
+
+        st.caption(
+            "These metrics represent the original "
+            "dataset evaluation, not live performance "
+            "after new user ratings."
+        )
+
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+
+        st.error(
+            "Unable to load model evaluation results."
+        )
+
+        st.info(
+            "Check the model_metrics.json file."
+        )
 
 
 # Footer
