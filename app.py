@@ -146,6 +146,98 @@ def reset_catalog_page():
     st.session_state["catalog_page"] = 1
 
 
+# Create a new user profile
+def create_user_profile(username):
+
+    user_id = "USER_" + username.strip()
+
+    with engine.begin() as connection:
+
+        result = connection.execute(
+            text("""
+                INSERT INTO users (user_id)
+                VALUES (:user_id)
+                ON CONFLICT (user_id) DO NOTHING
+            """),
+            {"user_id": user_id}
+        )
+
+    return user_id, result.rowcount == 1
+
+
+# Save or update a product rating
+def save_product_rating(user_id, product_id, rating):
+
+    if not user_id.startswith("USER_"):
+        raise ValueError("Only demo profiles can rate products.")
+
+    if rating not in [1, 2, 3, 4, 5]:
+        raise ValueError("Rating must be between 1 and 5.")
+
+    with engine.begin() as connection:
+
+        connection.execute(
+            text("""
+                INSERT INTO ratings (
+                    user_id,
+                    product_id,
+                    rating,
+                    reviewed_at
+                )
+                VALUES (
+                    :user_id,
+                    :product_id,
+                    :rating,
+                    CURRENT_TIMESTAMP
+                )
+                ON CONFLICT (user_id, product_id)
+                DO UPDATE SET
+                    rating = EXCLUDED.rating,
+                    reviewed_at = CURRENT_TIMESTAMP
+            """),
+            {
+                "user_id": user_id,
+                "product_id": product_id,
+                "rating": int(rating)
+            }
+        )
+
+        # Remove outdated recommendations
+        connection.execute(
+            text("""
+                DELETE FROM recommendations
+                WHERE user_id = :user_id
+            """),
+            {"user_id": user_id}
+        )
+
+
+# Load rating history
+def load_user_rating_history(user_id):
+
+    query = text("""
+        SELECT
+            p.product_name,
+            COALESCE(p.brand, 'Unknown') AS brand,
+            r.rating,
+            r.reviewed_at
+        FROM ratings r
+        INNER JOIN products p
+            ON r.product_id = p.product_id
+        WHERE r.user_id = :user_id
+        ORDER BY r.reviewed_at DESC
+    """)
+
+    with engine.connect() as connection:
+
+        results = connection.execute(
+            query,
+            {"user_id": user_id}
+        ).mappings().all()
+
+    return [dict(row) for row in results]
+
+
 # Sidebar navigation
 st.sidebar.title("🌸 BeautyMatch")
 
@@ -266,7 +358,8 @@ elif page == "For You":
         "Select your profile",
         options=list(profiles.keys()),
         format_func=lambda uid: (
-            f"{uid} | {profiles[uid]} ratings"
+            f"{uid.removeprefix('USER_')} | "
+            f"{profiles[uid]} ratings"
         )
     )
 
@@ -275,38 +368,47 @@ elif page == "For You":
         "our hybrid machine learning model."
     )
 
-    if st.button(
-        "Find My Beauty Match",
-        type="primary"
-    ):
+    if selected_user is not None:
 
-        try:
+        if profiles[selected_user] == 0:
 
-            with st.spinner(
-                "Finding your beauty matches..."
-            ):
+            st.info(
+                "Welcome! Popular products will be "
+                "recommended until you rate products."
+            )
 
-                results = generate_user_recommendations(
-                    selected_user
+        if st.button(
+            "Find My Beauty Match",
+            type="primary"
+        ):
+
+            try:
+
+                with st.spinner(
+                    "Finding your beauty matches..."
+                ):
+
+                    results = generate_user_recommendations(
+                        selected_user
+                    )
+
+                st.session_state[
+                    "recommendation_results"
+                ] = results
+
+                st.session_state[
+                    "recommendation_user"
+                ] = selected_user
+
+            except Exception:
+
+                st.session_state.pop(
+                    "recommendation_results", None
                 )
 
-            st.session_state[
-                "recommendation_results"
-            ] = results
-
-            st.session_state[
-                "recommendation_user"
-            ] = selected_user
-
-        except Exception:
-
-            st.session_state.pop(
-                "recommendation_results", None
-            )
-
-            st.error(
-                "Unable to generate recommendations."
-            )
+                st.error(
+                    "Unable to generate recommendations."
+                )
 
     if (
         "recommendation_results" in st.session_state
@@ -581,9 +683,215 @@ elif page == "Explore Products":
 # Product rating page
 elif page == "Rate Products":
 
-    st.title("Rate Products")
+    st.title("⭐ Rate Products")
 
-    st.info("This feature is under development.")
+    st.write(
+        "Share your beauty preferences "
+        "and get better recommendations."
+    )
+
+    st.caption(
+        "Demo profiles are used for this academic project."
+    )
+
+    st.header("Create Your Profile")
+
+    with st.form("create_profile_form"):
+
+        username = st.text_input(
+            "Choose a unique username",
+            max_chars=30
+        )
+
+        create_profile = st.form_submit_button(
+            "Create Profile",
+            type="primary"
+        )
+
+    if create_profile:
+
+        clean_username = username.strip()
+
+        if not clean_username:
+
+            st.warning("Please enter a username.")
+
+        elif not all(
+            character.isalnum() or character == "_"
+            for character in clean_username
+        ):
+
+            st.warning(
+                "Use only letters, numbers and underscores."
+            )
+
+        else:
+
+            try:
+
+                user_id, created = create_user_profile(
+                    clean_username
+                )
+
+                if created:
+
+                    st.success(
+                        f"Profile created: {clean_username}"
+                    )
+
+                    st.session_state["rating_user"] = user_id
+
+                else:
+
+                    st.warning(
+                        "This username already exists."
+                    )
+
+            except Exception:
+
+                st.error("Unable to create profile.")
+
+    st.divider()
+
+    st.header("Rate a Makeup Product")
+
+    profiles = load_user_profiles()
+
+    demo_profiles = [
+        uid for uid in profiles
+        if uid.startswith("USER_")
+    ]
+
+    if not demo_profiles:
+
+        st.info(
+            "Create your own profile before rating products."
+        )
+
+    else:
+
+        if st.session_state.get(
+            "rating_user"
+        ) not in demo_profiles:
+
+            st.session_state["rating_user"] = demo_profiles[0]
+
+        selected_user = st.selectbox(
+            "Select your profile",
+            options=demo_profiles,
+            key="rating_user",
+            format_func=lambda uid: (
+                f"{uid.removeprefix('USER_')} | "
+                f"{profiles[uid]} ratings"
+            )
+        )
+
+        products = load_product_catalog()
+
+        product_search = st.text_input(
+            "Search for a product to rate",
+            placeholder="Example: NYX lipstick"
+        )
+
+        matching_products = [
+            product for product in products
+            if product_search.strip().lower()
+            in product["product_name"].lower()
+        ]
+
+        product_lookup = {
+            product["product_id"]: product
+            for product in matching_products
+        }
+
+        if not product_lookup:
+
+            st.info("No matching products found.")
+
+        else:
+
+            selected_product = st.selectbox(
+                "Select a makeup product",
+                options=list(product_lookup.keys()),
+                format_func=lambda pid: (
+                    product_lookup[pid]["product_name"]
+                )
+            )
+
+            product = product_lookup[selected_product]
+
+            st.caption(
+                f"{product['brand']} | "
+                f"{product['category']}"
+            )
+
+            rating = st.radio(
+                "Your Rating",
+                options=[1, 2, 3, 4, 5],
+                index=4,
+                horizontal=True,
+                format_func=lambda value: "⭐" * value
+            )
+
+            if st.button(
+                "Save My Rating",
+                type="primary"
+            ):
+
+                try:
+
+                    save_product_rating(
+                        selected_user,
+                        selected_product,
+                        rating
+                    )
+
+                    st.session_state.pop(
+                        "recommendation_results", None
+                    )
+
+                    st.session_state.pop(
+                        "recommendation_user", None
+                    )
+
+                    st.success(
+                        "Your rating has been saved successfully!"
+                    )
+
+                    st.info(
+                        "Visit For You to generate "
+                        "updated recommendations."
+                    )
+
+                except Exception:
+
+                    st.error("Unable to save your rating.")
+
+        st.divider()
+
+        st.header("Your Rating History")
+
+        history = load_user_rating_history(
+            selected_user
+        )
+
+        if history:
+
+            st.metric(
+                "Products Rated",
+                len(history)
+            )
+
+            st.dataframe(
+                history,
+                hide_index=True
+            )
+
+        else:
+
+            st.info(
+                "You have not rated any products yet."
+            )
 
 
 # Model performance page
