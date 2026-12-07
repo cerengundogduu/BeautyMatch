@@ -1,0 +1,36 @@
+erDiagram
+
+    USERS ||--o{ RATINGS : gives
+    PRODUCTS ||--o{ RATINGS : receives
+    USERS ||--o{ RECOMMENDATIONS : receives
+    PRODUCTS ||--o{ RECOMMENDATIONS : appears_in
+
+    USERS {
+        VARCHAR(50) user_id PK
+    }
+
+    PRODUCTS {
+        VARCHAR(20) product_id PK
+        TEXT product_name
+        TEXT brand
+        TEXT category
+    }
+
+    RATINGS {
+        SERIAL rating_id PK
+        VARCHAR(50) user_id FK
+        VARCHAR(20) product_id FK
+        NUMERIC(2,1) rating
+        TIMESTAMPTZ reviewed_at
+    }
+
+    RECOMMENDATIONS {
+        SERIAL recommendation_id PK
+        VARCHAR(50) user_id FK
+        VARCHAR(20) product_id FK
+        NUMERIC(4,2) predicted_rating
+        TIMESTAMPTZ created_at
+        INTEGER recommendation_rank
+        INTEGER support
+        TEXT method
+    }
