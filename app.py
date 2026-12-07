@@ -1,10 +1,12 @@
+
 import json
-import pandas as pd
-import altair as alt
 from pathlib import Path
 
+import altair as alt
+import pandas as pd
 import streamlit as st
 from sqlalchemy import text
+
 from database import engine
 
 from recommender import (
@@ -30,7 +32,10 @@ st.set_page_config(
 )
 
 
-# Load database statistics
+# --------------------------------------------------
+# Database functions
+# --------------------------------------------------
+
 def load_database_statistics():
 
     query = text("""
@@ -41,15 +46,11 @@ def load_database_statistics():
     """)
 
     with engine.connect() as connection:
-
-        result = connection.execute(
-            query
-        ).mappings().one()
+        result = connection.execute(query).mappings().one()
 
     return dict(result)
 
 
-# Load user profiles
 def load_user_profiles():
 
     query = text("""
@@ -64,10 +65,7 @@ def load_user_profiles():
     """)
 
     with engine.connect() as connection:
-
-        users = connection.execute(
-            query
-        ).mappings().all()
+        users = connection.execute(query).mappings().all()
 
     return {
         row["user_id"]: row["rating_count"]
@@ -75,7 +73,6 @@ def load_user_profiles():
     }
 
 
-# Generate personalized recommendations
 def generate_user_recommendations(user_id):
 
     ratings = load_ratings_from_db()
@@ -106,13 +103,13 @@ def generate_user_recommendations(user_id):
     )
 
     save_recommendations(
-        user_id, recommendations
+        user_id,
+        recommendations
     )
 
     return load_saved_recommendations(user_id)
 
 
-# Load product catalog with rating statistics
 def load_product_catalog():
 
     query = text("""
@@ -133,44 +130,59 @@ def load_product_catalog():
             p.product_name,
             p.brand,
             p.category
-        ORDER BY rating_count DESC, p.product_id
+        ORDER BY
+            rating_count DESC,
+            p.product_id
     """)
 
     with engine.connect() as connection:
-
         products = connection.execute(
             query
         ).mappings().all()
 
-    return [dict(product) for product in products]
+    return [
+        dict(product)
+        for product in products
+    ]
 
 
-# Reset product pagination when filters change
 def reset_catalog_page():
 
     st.session_state["catalog_page"] = 1
 
 
-# Create a new user profile
+def matches_search(product_name, search):
+
+    words = search.casefold().split()
+
+    normalized_name = product_name.casefold()
+
+    return all(
+        word in normalized_name
+        for word in words
+    )
+
+
 def create_user_profile(username):
 
     user_id = "USER_" + username.strip()
 
+    query = text("""
+        INSERT INTO users (user_id)
+        VALUES (:user_id)
+        ON CONFLICT (user_id) DO NOTHING
+    """)
+
     with engine.begin() as connection:
 
         result = connection.execute(
-            text("""
-                INSERT INTO users (user_id)
-                VALUES (:user_id)
-                ON CONFLICT (user_id) DO NOTHING
-            """),
+            query,
             {"user_id": user_id}
         )
 
     return user_id, result.rowcount == 1
 
 
-# Save or update a product rating
 def save_product_rating(user_id, product_id, rating):
 
     if not user_id.startswith("USER_"):
@@ -183,27 +195,34 @@ def save_product_rating(user_id, product_id, rating):
             "Rating must be between 1 and 5."
         )
 
+    rating_query = text("""
+        INSERT INTO ratings (
+            user_id,
+            product_id,
+            rating,
+            reviewed_at
+        )
+        VALUES (
+            :user_id,
+            :product_id,
+            :rating,
+            CURRENT_TIMESTAMP
+        )
+        ON CONFLICT (user_id, product_id)
+        DO UPDATE SET
+            rating = EXCLUDED.rating,
+            reviewed_at = CURRENT_TIMESTAMP
+    """)
+
+    delete_query = text("""
+        DELETE FROM recommendations
+        WHERE user_id = :user_id
+    """)
+
     with engine.begin() as connection:
 
         connection.execute(
-            text("""
-                INSERT INTO ratings (
-                    user_id,
-                    product_id,
-                    rating,
-                    reviewed_at
-                )
-                VALUES (
-                    :user_id,
-                    :product_id,
-                    :rating,
-                    CURRENT_TIMESTAMP
-                )
-                ON CONFLICT (user_id, product_id)
-                DO UPDATE SET
-                    rating = EXCLUDED.rating,
-                    reviewed_at = CURRENT_TIMESTAMP
-            """),
+            rating_query,
             {
                 "user_id": user_id,
                 "product_id": product_id,
@@ -211,17 +230,12 @@ def save_product_rating(user_id, product_id, rating):
             }
         )
 
-        # Remove outdated recommendations
         connection.execute(
-            text("""
-                DELETE FROM recommendations
-                WHERE user_id = :user_id
-            """),
+            delete_query,
             {"user_id": user_id}
         )
 
 
-# Load rating history
 def load_user_rating_history(user_id):
 
     query = text("""
@@ -244,10 +258,16 @@ def load_user_rating_history(user_id):
             {"user_id": user_id}
         ).mappings().all()
 
-    return [dict(row) for row in results]
+    return [
+        dict(row)
+        for row in results
+    ]
 
 
+# --------------------------------------------------
 # Sidebar navigation
+# --------------------------------------------------
+
 st.sidebar.title("🌸 BeautyMatch")
 
 st.sidebar.caption(
@@ -272,7 +292,10 @@ st.sidebar.caption(
 )
 
 
+# --------------------------------------------------
 # Home page
+# --------------------------------------------------
+
 if page == "Home":
 
     st.title("🌸 Welcome to BeautyMatch")
@@ -292,32 +315,42 @@ if page == "Home":
 
     try:
 
-        stats = load_database_statistics()
+        statistics = load_database_statistics()
 
         col1, col2, col3 = st.columns(3)
 
-        col1.metric(
-            "Makeup Products",
-            f"{stats['total_products']:,}"
+        with col1:
+
+            st.metric(
+                "Makeup Products",
+                f"{statistics['total_products']:,}"
+            )
+
+        with col2:
+
+            st.metric(
+                "Users",
+                f"{statistics['total_users']:,}"
+            )
+
+        with col3:
+
+            st.metric(
+                "Product Ratings",
+                f"{statistics['total_ratings']:,}"
+            )
+
+        st.success(
+            "Database connection successful!"
         )
 
-        col2.metric(
-            "Users",
-            f"{stats['total_users']:,}"
-        )
-
-        col3.metric(
-            "Product Ratings",
-            f"{stats['total_ratings']:,}"
-        )
-
-        st.success("Database connection successful!")
-
-    except Exception:
+    except Exception as error:
 
         st.error(
             "Unable to connect to the database."
         )
+
+        st.caption(str(error))
 
     st.divider()
 
@@ -330,8 +363,8 @@ if page == "Home":
         st.subheader("01. Discover")
 
         st.write(
-            "Explore makeup products from different "
-            "brands and categories."
+            "Explore makeup products, brands "
+            "and beauty categories."
         )
 
     with col2:
@@ -339,7 +372,8 @@ if page == "Home":
         st.subheader("02. Rate")
 
         st.write(
-            "Rate products to share your beauty preferences."
+            "Create your profile and rate "
+            "your favorite makeup products."
         )
 
     with col3:
@@ -347,11 +381,15 @@ if page == "Home":
         st.subheader("03. Match")
 
         st.write(
-            "Receive recommendations based on similar users."
+            "Receive personalized beauty "
+            "recommendations based on your preferences."
         )
 
 
-# Personalized recommendations page
+# --------------------------------------------------
+# For You page
+# --------------------------------------------------
+
 elif page == "For You":
 
     st.title("🌸 Made for You")
@@ -373,8 +411,9 @@ elif page == "For You":
     )
 
     st.caption(
-        "Recommendations are generated using "
-        "our hybrid machine learning model."
+        "Recommendations are generated using a hybrid "
+        "recommendation system combining collaborative "
+        "filtering and product popularity."
     )
 
     if selected_user is not None:
@@ -401,62 +440,71 @@ elif page == "For You":
                         selected_user
                     )
 
-                st.session_state[
-                    "recommendation_results"
-                ] = results
+                    st.session_state[
+                        "recommendation_results"
+                    ] = results
 
-                st.session_state[
-                    "recommendation_user"
-                ] = selected_user
+                    st.session_state[
+                        "recommendation_user"
+                    ] = selected_user
 
-            except Exception:
+            except Exception as error:
 
                 st.session_state.pop(
-                    "recommendation_results", None
+                    "recommendation_results",
+                    None
+                )
+
+                st.session_state.pop(
+                    "recommendation_user",
+                    None
                 )
 
                 st.error(
                     "Unable to generate recommendations."
                 )
 
-    if (
-        "recommendation_results" in st.session_state
-        and st.session_state.get("recommendation_user")
-        == selected_user
-    ):
+                st.caption(str(error))
 
-        results = st.session_state[
-            "recommendation_results"
-        ]
+        if (
+            "recommendation_results" in st.session_state
+            and st.session_state.get(
+                "recommendation_user"
+            ) == selected_user
+        ):
 
-        if results.empty:
+            results = st.session_state[
+                "recommendation_results"
+            ]
 
-            st.info("No recommendations available.")
+            if results.empty:
 
-        else:
+                st.info(
+                    "No recommendations are available."
+                )
 
-            st.success(
-                f"{len(results)} beauty matches found!"
-            )
+            else:
 
-            st.header("Your Top Beauty Matches")
+                st.success(
+                    f"{len(results)} beauty matches found!"
+                )
 
-            for index in range(0, len(results), 2):
+                st.divider()
+
+                st.header("Your Top Beauty Matches")
 
                 columns = st.columns(2)
 
-                for offset, column in enumerate(columns):
+                for index, (_, product) in enumerate(
+                    results.iterrows()
+                ):
 
-                    position = index + offset
+                    with columns[index % 2]:
 
-                    if position >= len(results):
-                        continue
-
-                    product = results.iloc[position]
-
-                    with column:
-
-                        with st.container(border=True):
+                        with st.container(
+                            border=True,
+                            height=300
+                        ):
 
                             st.caption(
                                 f"MATCH #{product['recommendation_rank']}"
@@ -466,36 +514,45 @@ elif page == "For You":
                                 product["product_name"]
                             )
 
-                            if product["method"] == "Personalized":
+                            method = str(
+                                product["method"]
+                            ).casefold()
+
+                            if method == "personalized":
 
                                 st.metric(
                                     "Predicted Rating",
-                                    f"{product['predicted_rating']:.2f}/5"
+                                    f"{float(product['predicted_rating']):.2f}/5"
                                 )
 
                                 st.caption(
                                     f"Supported by "
-                                    f"{product['support']} "
+                                    f"{int(product['support'])} "
                                     f"similar users"
                                 )
 
-                                st.write("✨ Personalized")
+                                st.write(
+                                    "✨ Personalized"
+                                )
 
                             else:
 
                                 st.metric(
                                     "Average Rating",
-                                    f"{product['predicted_rating']:.2f}/5"
+                                    f"{float(product['predicted_rating']):.2f}/5"
                                 )
 
                                 st.write("🌷 Popular")
 
-            st.caption(
-                "Recommendations saved to PostgreSQL."
-            )
+                st.caption(
+                    "Recommendations saved to PostgreSQL."
+                )
 
 
-# Product exploration page
+# --------------------------------------------------
+# Explore Products page
+# --------------------------------------------------
+
 elif page == "Explore Products":
 
     st.title("🌷 Explore Makeup Products")
@@ -546,7 +603,7 @@ elif page == "Explore Products":
 
     with col3:
 
-        sort_by = st.selectbox(
+        sort_option = st.selectbox(
             "Sort by",
             [
                 "Most Popular",
@@ -561,8 +618,9 @@ elif page == "Explore Products":
 
     for product in products:
 
-        if search.strip().lower() not in (
-            product["product_name"].lower()
+        if not matches_search(
+            product["product_name"],
+            search
         ):
             continue
 
@@ -580,19 +638,19 @@ elif page == "Explore Products":
 
         filtered_products.append(product)
 
-    if sort_by == "Most Popular":
+    if sort_option == "Most Popular":
 
         filtered_products.sort(
-            key=lambda p: p["rating_count"],
+            key=lambda product: product["rating_count"],
             reverse=True
         )
 
-    elif sort_by == "Highest Rated":
+    elif sort_option == "Highest Rated":
 
         filtered_products.sort(
-            key=lambda p: (
-                p["average_rating"],
-                p["rating_count"]
+            key=lambda product: (
+                product["average_rating"],
+                product["rating_count"]
             ),
             reverse=True
         )
@@ -600,7 +658,9 @@ elif page == "Explore Products":
     else:
 
         filtered_products.sort(
-            key=lambda p: p["product_name"].lower()
+            key=lambda product: (
+                product["product_name"].casefold()
+            )
         )
 
     st.divider()
@@ -626,70 +686,75 @@ elif page == "Explore Products":
         if (
             "catalog_page" not in st.session_state
             or st.session_state["catalog_page"] > total_pages
+            or st.session_state["catalog_page"] < 1
         ):
 
             st.session_state["catalog_page"] = 1
 
         current_page = st.selectbox(
             "Page",
-            options=range(1, total_pages + 1),
+            options=list(range(1, total_pages + 1)),
             key="catalog_page"
         )
 
-        start = (current_page - 1) * page_size
-        end = start + page_size
+        start_index = (
+            current_page - 1
+        ) * page_size
 
-        visible_products = filtered_products[start:end]
+        end_index = start_index + page_size
 
-        for index in range(
-            0, len(visible_products), 2
+        page_products = filtered_products[
+            start_index:end_index
+        ]
+
+        columns = st.columns(2)
+
+        for index, product in enumerate(
+            page_products
         ):
 
-            columns = st.columns(2)
+            with columns[index % 2]:
 
-            for offset, column in enumerate(columns):
+                with st.container(
+                    border=True,
+                    height=300
+                ):
 
-                position = index + offset
+                    st.caption(
+                        f"{product['brand']} | "
+                        f"{product['category']}"
+                    )
 
-                if position >= len(visible_products):
-                    continue
+                    st.write(
+                        product["product_name"]
+                    )
 
-                product = visible_products[position]
+                    if product["rating_count"] > 0:
 
-                with column:
-
-                    with st.container(border=True):
-
-                        st.caption(
-                            f"{product['brand']} | "
-                            f"{product['category']}"
+                        st.metric(
+                            "Average Rating",
+                            f"{float(product['average_rating']):.2f}/5"
                         )
 
-                        st.text(
-                            product["product_name"]
+                    else:
+
+                        st.write(
+                            "Not rated yet"
                         )
 
-                        if product["rating_count"] > 0:
-
-                            st.metric(
-                                "Average Rating",
-                                f"{product['average_rating']:.2f}/5"
-                            )
-
-                        else:
-
-                            st.write("Not rated yet")
-
-                        st.caption(
-                            f"{product['rating_count']} ratings"
-                        )
+                    st.caption(
+                        f"{product['rating_count']} ratings"
+                    )
 
         st.caption(
             f"Page {current_page} of {total_pages}"
         )
 
 
-# Product rating page
+# --------------------------------------------------
+# Rate Products page
+# --------------------------------------------------
+
 elif page == "Rate Products":
 
     st.title("⭐ Rate Products")
@@ -703,6 +768,19 @@ elif page == "Rate Products":
         "Demo profiles are used for this academic project."
     )
 
+    if "rating_saved_message" in st.session_state:
+
+        st.success(
+            st.session_state.pop(
+                "rating_saved_message"
+            )
+        )
+
+        st.info(
+            "Visit For You to generate "
+            "updated recommendations."
+        )
+
     st.header("Create Your Profile")
 
     with st.form("create_profile_form"):
@@ -712,18 +790,20 @@ elif page == "Rate Products":
             max_chars=30
         )
 
-        create_profile = st.form_submit_button(
+        create_profile_button = st.form_submit_button(
             "Create Profile",
             type="primary"
         )
 
-    if create_profile:
+    if create_profile_button:
 
         clean_username = username.strip()
 
         if not clean_username:
 
-            st.warning("Please enter a username.")
+            st.warning(
+                "Please enter a username."
+            )
 
         elif not all(
             character.isalnum() or character == "_"
@@ -731,7 +811,8 @@ elif page == "Rate Products":
         ):
 
             st.warning(
-                "Use only letters, numbers and underscores."
+                "Use only letters, numbers "
+                "and underscores."
             )
 
         else:
@@ -748,7 +829,9 @@ elif page == "Rate Products":
                         f"Profile created: {clean_username}"
                     )
 
-                    st.session_state["rating_user"] = user_id
+                    st.session_state[
+                        "rating_user"
+                    ] = user_id
 
                 else:
 
@@ -756,9 +839,13 @@ elif page == "Rate Products":
                         "This username already exists."
                     )
 
-            except Exception:
+            except Exception as error:
 
-                st.error("Unable to create profile.")
+                st.error(
+                    "Unable to create the profile."
+                )
+
+                st.caption(str(error))
 
     st.divider()
 
@@ -767,32 +854,38 @@ elif page == "Rate Products":
     profiles = load_user_profiles()
 
     demo_profiles = [
-        uid for uid in profiles
-        if uid.startswith("USER_")
+        user_id
+        for user_id in profiles
+        if user_id.startswith("USER_")
     ]
 
     if not demo_profiles:
 
         st.info(
-            "Create your own profile before rating products."
+            "Create your own profile to start "
+            "rating makeup products."
         )
 
     else:
 
-        if st.session_state.get(
-            "rating_user"
-        ) not in demo_profiles:
+        if (
+            "rating_user" not in st.session_state
+            or st.session_state["rating_user"]
+            not in demo_profiles
+        ):
 
-            st.session_state["rating_user"] = demo_profiles[0]
+            st.session_state[
+                "rating_user"
+            ] = demo_profiles[0]
 
         selected_user = st.selectbox(
             "Select your profile",
             options=demo_profiles,
-            key="rating_user",
             format_func=lambda uid: (
                 f"{uid.removeprefix('USER_')} | "
                 f"{profiles[uid]} ratings"
-            )
+            ),
+            key="rating_user"
         )
 
         products = load_product_catalog()
@@ -803,78 +896,97 @@ elif page == "Rate Products":
         )
 
         matching_products = [
-            product for product in products
-            if product_search.strip().lower()
-            in product["product_name"].lower()
+            product
+            for product in products
+            if matches_search(
+                product["product_name"],
+                product_search
+            )
         ]
 
-        product_lookup = {
-            product["product_id"]: product
-            for product in matching_products
-        }
+        if not matching_products:
 
-        if not product_lookup:
-
-            st.info("No matching products found.")
+            st.info(
+                "No matching products found."
+            )
 
         else:
 
-            selected_product = st.selectbox(
+            product_lookup = {
+                product["product_id"]: product
+                for product in matching_products
+            }
+
+            selected_product_id = st.selectbox(
                 "Select a makeup product",
                 options=list(product_lookup.keys()),
-                format_func=lambda pid: (
-                    product_lookup[pid]["product_name"]
+                format_func=lambda product_id: (
+                    product_lookup[product_id][
+                        "product_name"
+                    ]
                 )
             )
 
-            product = product_lookup[selected_product]
+            if selected_product_id is not None:
 
-            st.caption(
-                f"{product['brand']} | "
-                f"{product['category']}"
-            )
+                selected_product = product_lookup[
+                    selected_product_id
+                ]
 
-            rating = st.radio(
-                "Your Rating",
-                options=[1, 2, 3, 4, 5],
-                index=4,
-                horizontal=True,
-                format_func=lambda value: "⭐" * value
-            )
+                st.caption(
+                    f"{selected_product['brand']} | "
+                    f"{selected_product['category']}"
+                )
 
-            if st.button(
-                "Save My Rating",
-                type="primary"
-            ):
-
-                try:
-
-                    save_product_rating(
-                        selected_user,
-                        selected_product,
-                        rating
+                rating = st.radio(
+                    "Your Rating",
+                    options=[1, 2, 3, 4, 5],
+                    index=4,
+                    horizontal=True,
+                    format_func=lambda value: (
+                        "⭐" * value
                     )
+                )
 
-                    st.session_state.pop(
-                        "recommendation_results", None
-                    )
+                if st.button(
+                    "Save My Rating",
+                    type="primary"
+                ):
 
-                    st.session_state.pop(
-                        "recommendation_user", None
-                    )
+                    try:
 
-                    st.success(
-                        "Your rating has been saved successfully!"
-                    )
+                        save_product_rating(
+                            selected_user,
+                            selected_product_id,
+                            rating
+                        )
 
-                    st.info(
-                        "Visit For You to generate "
-                        "updated recommendations."
-                    )
+                        st.session_state.pop(
+                            "recommendation_results",
+                            None
+                        )
 
-                except Exception:
+                        st.session_state.pop(
+                            "recommendation_user",
+                            None
+                        )
 
-                    st.error("Unable to save your rating.")
+                        st.session_state[
+                            "rating_saved_message"
+                        ] = (
+                            "Your rating has been "
+                            "saved successfully!"
+                        )
+
+                        st.rerun()
+
+                    except Exception as error:
+
+                        st.error(
+                            "Unable to save your rating."
+                        )
+
+                        st.caption(str(error))
 
         st.divider()
 
@@ -891,8 +1003,37 @@ elif page == "Rate Products":
                 len(history)
             )
 
+            history_df = pd.DataFrame(history)
+
+            history_df["rating"] = (
+                history_df["rating"].map(
+                    lambda value: (
+                        "★" * int(value)
+                        + "☆" * (5 - int(value))
+                    )
+                )
+            )
+
+            history_df["reviewed_at"] = (
+                pd.to_datetime(
+                    history_df["reviewed_at"],
+                    utc=True
+                )
+                .dt.tz_convert("Europe/Istanbul")
+                .dt.strftime("%d.%m.%Y %H:%M")
+            )
+
+            history_df = history_df.rename(
+                columns={
+                    "product_name": "Product Name",
+                    "brand": "Brand",
+                    "rating": "Rating",
+                    "reviewed_at": "Rating Date"
+                }
+            )
+
             st.dataframe(
-                history,
+                history_df,
                 hide_index=True
             )
 
@@ -903,14 +1044,18 @@ elif page == "Rate Products":
             )
 
 
-# Model performance page
+# --------------------------------------------------
+# Model Performance page
+# --------------------------------------------------
+
 elif page == "Model Performance":
 
     st.title("📊 Model Performance")
 
     st.write(
-        "Explore the performance of our hybrid "
-        "makeup recommendation system."
+        "Explore the evaluation results and "
+        "performance of the BeautyMatch "
+        "recommendation system."
     )
 
     metrics_path = (
@@ -920,41 +1065,50 @@ elif page == "Model Performance":
 
     try:
 
-        with metrics_path.open(
-            "r", encoding="utf-8"
+        with open(
+            metrics_path,
+            "r",
+            encoding="utf-8"
         ) as file:
 
             metrics = pd.DataFrame(
                 json.load(file)
             )
 
-        hybrid = metrics[
-            metrics["method"] == "Hybrid"
+        hybrid = metrics.loc[
+            metrics["method"].str.casefold()
+            == "hybrid"
         ].iloc[0]
-
-        st.header("Hybrid Model Results")
 
         col1, col2, col3, col4 = st.columns(4)
 
-        col1.metric(
-            "Precision@10",
-            f"{hybrid['precision']:.2%}"
-        )
+        with col1:
 
-        col2.metric(
-            "Recall@10",
-            f"{hybrid['recall']:.2%}"
-        )
+            st.metric(
+                "Precision@10",
+                f"{hybrid['precision']:.2%}"
+            )
 
-        col3.metric(
-            "F1-score@10",
-            f"{hybrid['f1_score']:.2%}"
-        )
+        with col2:
 
-        col4.metric(
-            "User Coverage",
-            f"{hybrid['coverage']:.2%}"
-        )
+            st.metric(
+                "Recall@10",
+                f"{hybrid['recall']:.2%}"
+            )
+
+        with col3:
+
+            st.metric(
+                "F1-score@10",
+                f"{hybrid['f1_score']:.2%}"
+            )
+
+        with col4:
+
+            st.metric(
+                "Coverage",
+                f"{hybrid['coverage']:.2%}"
+            )
 
         st.caption(
             f"Evaluated users: "
@@ -964,10 +1118,18 @@ elif page == "Model Performance":
 
         st.divider()
 
+        # Model comparison
+
         st.header("Model Comparison")
 
-        chart_data = metrics.set_index("method")[
-            ["precision", "recall", "f1_score"]
+        chart_data = metrics.set_index(
+            "method"
+        )[
+            [
+                "precision",
+                "recall",
+                "f1_score"
+            ]
         ] * 100
 
         chart_data.columns = [
@@ -987,7 +1149,9 @@ elif page == "Model Performance":
             y_label="Performance (%)"
         )
 
-        st.subheader("Detailed Results")
+        # Detailed results
+
+        st.header("Detailed Results")
 
         display_metrics = metrics.copy()
 
@@ -1005,7 +1169,9 @@ elif page == "Model Performance":
             )
 
         display_metrics["execution_time"] = (
-            display_metrics["execution_time"].round(4)
+            display_metrics[
+                "execution_time"
+            ].round(4)
         )
 
         display_metrics = display_metrics.rename(
@@ -1025,16 +1191,15 @@ elif page == "Model Performance":
             hide_index=True
         )
 
-        # Recommendation coverage chart
-        st.subheader("Recommendation Coverage")
+        # Coverage comparison
+
+        st.header("Coverage Comparison")
 
         coverage_data = metrics[
             ["method", "coverage"]
         ].copy()
 
-        coverage_data["coverage"] = (
-            coverage_data["coverage"] * 100
-        )
+        coverage_data["coverage"] *= 100
 
         coverage_data["label"] = (
             coverage_data["coverage"].map(
@@ -1045,11 +1210,15 @@ elif page == "Model Performance":
         coverage_base = alt.Chart(
             coverage_data
         ).encode(
+
             x=alt.X(
                 "method:N",
                 title="Recommendation Method",
-                axis=alt.Axis(labelAngle=0)
+                axis=alt.Axis(
+                    labelAngle=0
+                )
             ),
+
             y=alt.Y(
                 "coverage:Q",
                 title="Coverage (%)",
@@ -1069,6 +1238,7 @@ elif page == "Model Performance":
             cornerRadiusTopLeft=5,
             cornerRadiusTopRight=5
         ).encode(
+
             tooltip=[
                 alt.Tooltip(
                     "method:N",
@@ -1090,13 +1260,13 @@ elif page == "Model Performance":
             text="label:N"
         )
 
-        coverage_chart = (
-            coverage_bars + coverage_labels
-        ).properties(
-            height=300
+        st.altair_chart(
+            (
+                coverage_bars + coverage_labels
+            ).properties(
+                height=300
+            )
         )
-
-        st.altair_chart(coverage_chart)
 
         st.caption(
             "Coverage measures the proportion of "
@@ -1105,30 +1275,37 @@ elif page == "Model Performance":
 
         st.divider()
 
-        # Memory comparison
+        # Memory efficiency
+
         st.header("Memory Efficiency")
 
         st.caption(
-            "Recorded benchmark results from "
-            "the original dataset."
+            "Recorded benchmark results "
+            "from the original dataset."
         )
 
         col1, col2, col3 = st.columns(3)
 
-        col1.metric(
-            "Dense Matrix",
-            "141.72 MB"
-        )
+        with col1:
 
-        col2.metric(
-            "Sparse Matrix",
-            "0.3783 MB"
-        )
+            st.metric(
+                "Dense Matrix",
+                "141.72 MB"
+            )
 
-        col3.metric(
-            "Memory Reduction",
-            "99.73%"
-        )
+        with col2:
+
+            st.metric(
+                "Sparse Matrix",
+                "0.3783 MB"
+            )
+
+        with col3:
+
+            st.metric(
+                "Memory Reduction",
+                "99.73%"
+            )
 
         memory_data = pd.DataFrame({
             "Matrix Type": [
@@ -1148,6 +1325,7 @@ elif page == "Model Performance":
         memory_base = alt.Chart(
             memory_data
         ).encode(
+
             x=alt.X(
                 "Memory (MB):Q",
                 title="Memory Usage (MB)",
@@ -1159,6 +1337,7 @@ elif page == "Model Performance":
                     values=[0, 40, 80, 120, 160]
                 )
             ),
+
             y=alt.Y(
                 "Matrix Type:N",
                 title=None,
@@ -1174,10 +1353,11 @@ elif page == "Model Performance":
             cornerRadiusEnd=5,
             size=45
         ).encode(
+
             tooltip=[
                 alt.Tooltip(
                     "Matrix Type:N",
-                    title="Matrix"
+                    title="Matrix Type"
                 ),
                 alt.Tooltip(
                     "Label:N",
@@ -1197,62 +1377,75 @@ elif page == "Model Performance":
             text="Label:N"
         )
 
-        memory_chart = (
-            memory_bars + memory_labels
-        ).properties(
-            height=180
+        st.altair_chart(
+            (
+                memory_bars + memory_labels
+            ).properties(
+                height=180
+            )
         )
 
-        st.altair_chart(memory_chart)
-
         st.caption(
-            "The dense matrix size is theoretical. "
-            "The sparse matrix size represents the "
-            "measured CSR storage arrays, not total "
-            "application memory usage."
+            "Dense memory represents theoretical "
+            "float32 matrix storage. Sparse memory "
+            "represents CSR storage arrays. These "
+            "values do not represent total application "
+            "RAM usage."
         )
 
         st.divider()
 
+        # Model information
+
         st.header("Model Information")
 
         st.markdown("""
-        - **Algorithm:** User-based kNN
-        - **Similarity:** Cosine Similarity
-        - **Neighbors:** 100
-        - **Score Adjustment:** Support-based Shrinkage
-        - **Data Structure:** CSR Sparse Matrix
-        - **Fallback:** Popularity-based recommendations
-        - **Database:** PostgreSQL
-        - **Relevant Ratings:** 4 and 5 stars
-        - **Training Ratings:** 34,010
-        - **Test Ratings:** 6,526
-        - **Original Dataset Sparsity:** 99.89%
+- **Algorithm:** User-based k-Nearest Neighbors (kNN)
+- **Similarity Metric:** Cosine Similarity
+- **Number of Neighbors:** 100
+- **Score Adjustment:** Support-based Shrinkage
+- **Data Structure:** CSR Sparse Matrix
+- **Fallback Strategy:** Popularity-based Recommendations
+- **Database:** PostgreSQL
+- **Relevant Ratings:** 4 and 5 Stars
+- **Training Ratings:** 34,010
+- **Test Ratings:** 6,526
+- **Original Dataset Sparsity:** 99.89%
         """)
+
+        # Evaluation notes
 
         st.header("Evaluation Notes")
 
         st.info(
-            "The hybrid model combines personalized "
-            "recommendations with popular products "
-            "to address the cold start problem."
+            "The hybrid recommendation system combines "
+            "personalized recommendations with popular "
+            "products to address the cold-start problem "
+            "and improve recommendation availability."
         )
 
         st.warning(
-            "The dataset is highly sparse. "
-            "Coverage does not represent accuracy. "
-            "Model selection and comparison used "
-            "the same held-out data, so these results "
-            "are not an independent final test."
+            "The dataset is highly sparse, which limits "
+            "recommendation accuracy. Coverage measures "
+            "recommendation availability, not accuracy. "
+            "The same held-out data was used for parameter "
+            "selection and model comparison, so these "
+            "results are not an independent final test."
         )
 
         st.caption(
-            "These metrics represent the original "
-            "dataset evaluation, not live performance "
-            "after new user ratings."
+            "Evaluation and benchmark results are based "
+            "on the original dataset and are not "
+            "recalculated after new user ratings."
         )
 
-    except (OSError, ValueError, KeyError, IndexError, TypeError):
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError
+    ) as error:
 
         st.error(
             "Unable to load model evaluation results."
@@ -1262,10 +1455,16 @@ elif page == "Model Performance":
             "Check the model_metrics.json file."
         )
 
+        st.caption(str(error))
 
+
+# --------------------------------------------------
 # Footer
+# --------------------------------------------------
+
 st.divider()
 
 st.caption(
-    "BeautyMatch | Database and Machine Learning Integration Project"
+    "BeautyMatch | "
+    "Database and Machine Learning Integration Project"
 )
